@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Are You Sure?</title>
+<style>
+:root{--bg:hsl(200,45%,93%);--fg:hsl(210,30%,25%)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:Georgia,serif;overflow:hidden;transition:background .9s,color .9s}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none;transform:scaleX(-1)}
+#scan{position:fixed;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.4) 0 1px,transparent 1px 3px)}
+#vig{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle,transparent 30%,#000 100%)}
+main{position:relative;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:24px;text-align:center;gap:28px}
+#q{font-size:clamp(22px,6vw,34px);min-height:4em;max-width:620px;line-height:1.4;white-space:pre-wrap}
+small{display:block;max-width:460px;line-height:1.5;font-size:16px;opacity:.85}
+.row{display:flex;gap:18px}
+button{font:inherit;font-size:22px;padding:14px 36px;border:2px solid currentColor;background:transparent;color:inherit;border-radius:10px;cursor:pointer}
+button:active{transform:scale(.96)}
+#err{color:#c33;min-height:1.2em}
+#scare{position:fixed;inset:0;display:none;background:#000;z-index:9}
+#dead{position:fixed;inset:0;display:none;z-index:10;flex-direction:column;align-items:center;justify-content:center;gap:20px;color:#c00;font-size:42px}
+.glitch{animation:gl .15s steps(2) 1}
+@keyframes gl{0%{transform:translate(-8px,2px) skewX(9deg);text-shadow:5px 0 #f0f,-5px 0 #0ff;clip-path:inset(8% 0 55% 0)}50%{transform:translate(9px,-3px);text-shadow:-4px 0 #f00;clip-path:inset(50% 0 8% 0)}100%{transform:none;clip-path:none}}
+@media (prefers-reduced-motion:reduce){.glitch{animation:none}}
+</style></head><body>
+<video id="cam" playsinline muted></video><div id="scan"></div><div id="vig"></div>
+
+<main id="intro">
+  <div style="font-size:clamp(28px,8vw,44px)">Are you sure?</div>
+  <small>This game uses your camera. A still frame is sent to an AI to ask you questions about what it sees. The game sends a still frame to Gemini for processing and does not save it on its own. Check the provider's data policies. Don't show anything private.<br><br>Answer only <b>yes</b> or <b>no</b>. Lie twice and you lose.<br><br>Contains loud sound, flashing lights and a jumpscare. Check your volume. Not for people sensitive to flashing lights.</small>
+  <button id="go">Allow camera and begin</button><div id="err"></div>
+</main>
+
+<main id="box" style="display:none">
+  <div id="q"></div>
+  <div class="row" id="btns" style="visibility:hidden"><button id="yes">Yes</button><button id="no">No</button></div>
+</main>
+
+<canvas id="scare"></canvas>
+<div id="dead"><div id="dt">YOU LIED.</div><button id="again" style="color:#c00">Play again</button></div>
+
+<script>
+const $=id=>document.getElementById(id), TOTAL=12;
+const scareImg=new Image();scareImg.src='jumpscare.jpg';
+let n=0,I=0,qid=null,question="",busy=false,over=false,stream,AC,humG,lastQs=[],gameToken=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random());
+
+function look(){
+  I=Math.min(1,n/(TOTAL-1));
+  const r=document.documentElement.style;
+  r.setProperty('--bg',`hsl(${200-200*I},${45+25*I}%,${93-90*I}%)`);
+  r.setProperty('--fg',`hsl(${210-210*I},${30+20*I}%,${25+62*I}%)`);
+  $('scan').style.opacity=I*.6; $('vig').style.opacity=I;
+  const c=$('cam'); c.style.opacity=I*.3; c.style.filter=`grayscale(${I}) contrast(${1+I}) hue-rotate(${I*50}deg)`;
+  if(humG) humG.gain.setTargetAtTime(.02+.14*I,AC.currentTime,.5);
+}
+setInterval(()=>{
+  if(over||!I) return;
+  if(Math.random()<I*I*.9){const b=$('box');b.classList.add('glitch');setTimeout(()=>b.classList.remove('glitch'),160)}
+  if(I>.5&&Math.random()<.12){document.body.style.filter='invert(1)';setTimeout(()=>document.body.style.filter='',60)}
+},400);
+
+function audio(){
+  AC=new (window.AudioContext||window.webkitAudioContext)();
+  const o=AC.createOscillator();o.frequency.value=50;humG=AC.createGain();humG.gain.value=.02;o.connect(humG);humG.connect(AC.destination);o.start();
+  (function beat(){
+    if(over) return;
+    if(I>.3){thump();setTimeout(thump,170)}
+    setTimeout(beat,1200-700*I);
+  })();
+}
+function thump(){
+  const d=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();
+  o.frequency.setValueAtTime(70,d);o.frequency.exponentialRampToValueAtTime(35,d+.15);
+  g.gain.setValueAtTime(.5*I,d);g.gain.exponentialRampToValueAtTime(.001,d+.2);
+  o.connect(g);g.connect(AC.destination);o.start(d);o.stop(d+.25);
+}
+function scream(){
+  const d=AC.currentTime,g=AC.createGain(),ws=AC.createWaveShaper();
+  ws.curve=new Float32Array(256).map((_,i)=>Math.tanh((i-128)/10));
+  g.connect(ws);ws.connect(AC.destination);
+  g.gain.setValueAtTime(1,d);
+  for(let i=1;i<50;i++)g.gain.setValueAtTime(i%3?1:.12,d+i*.07);
+  g.gain.setValueAtTime(.8,d+3.5);g.gain.exponentialRampToValueAtTime(.001,d+3.9);
+  [-1,0,1,2].forEach(k=>{
+    const o=AC.createOscillator();o.type='sawtooth';o.detune.value=k*55;
+    o.frequency.setValueAtTime(200,d);o.frequency.exponentialRampToValueAtTime(2100,d+.15);
+    for(let i=1;i<16;i++)o.frequency.setValueAtTime(900+Math.random()*1300,d+.15+i*.22);
+    o.frequency.exponentialRampToValueAtTime(500,d+3.8);
+    o.connect(g);o.start(d);o.stop(d+3.9);
+  });
+  const bo=AC.createOscillator(),bg=AC.createGain();
+  bo.frequency.setValueAtTime(60,d);bo.frequency.exponentialRampToValueAtTime(22,d+.8);
+  bg.gain.setValueAtTime(2.5,d);bg.gain.exponentialRampToValueAtTime(.001,d+1);
+  bo.connect(bg);bg.connect(AC.destination);bo.start(d);bo.stop(d+1);
+  const b=AC.createBuffer(1,AC.sampleRate*3.9,AC.sampleRate),a=b.getChannelData(0);
+  for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
+  const s=AC.createBufferSource();s.buffer=b;s.connect(g);s.start(d);
+}
+
+function capture(){
+  const v=$('cam'),c=document.createElement('canvas');
+  c.width=480;c.height=Math.round(480*(v.videoHeight||360)/(v.videoWidth||480));
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.6);
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function type(t){
+  const q=$('q');q.textContent='';
+  for(const ch of t){q.textContent+=ch;await sleep(30+60*I+(Math.random()<I*.1?250:0))}
+}
+function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})}
+
+let fails=0;
+const MSG={auth:'The Gemini key is missing or wrong. (Owner: check GEMINI_API_KEY on Render.)',model:'That Gemini model name was not found. (Owner: check GEMINI_MODEL.)',busy:'Gemini is busy or out of free quota. Wait a minute.',limit:'Too many questions. Try again later.',ai:'The AI could not answer.'};
+async function ask(){
+  busy=true;$('btns').style.visibility='hidden';$('q').textContent='...';
+  try{
+    const r=await post('/api/question',{image:capture(),n,total:TOTAL,prev:lastQs.slice(-6),session:gameToken});
+    const d=await r.json();
+    if(!r.ok){const e=new Error(d.error||'ai');e.code=d.error;throw e}
+    fails=0;qid=d.id;question=d.question;lastQs.push(question);
+    await type(question);
+  }catch(e){
+    fails++;
+    if(['auth','model','busy','limit'].includes(e.code)||fails>=3){
+      $('q').textContent=(MSG[e.code]||'The connection flickers...')+'\n\nTap to try again.';
+      busy=false;$('q').onclick=()=>{$('q').onclick=null;fails=0;ask()};return;
+    }
+    $('q').textContent='The connection flickers...';await sleep(3000);return ask();
+  }
+  $('btns').style.visibility='visible';busy=false;
+}
+async function answer(a){
+  if(busy||over)return;busy=true;$('btns').style.visibility='hidden';
+  let d;try{d=await(await post('/api/answer',{id:qid,answer:a})).json()}catch(e){busy=false;$('btns').style.visibility='visible';return}
+  if(d.correct){n++;look();await ask()}
+  else if(d.dead){jumpscare()}
+  else{
+    const b=$('box');b.classList.add('glitch');
+    await type('Are you sure?\n\n'+question);
+    $('btns').style.visibility='visible';busy=false;
+  }
+}
+$('yes').onclick=()=>answer('yes');$('no').onclick=()=>answer('no');
+
+function stopCam(){stream&&stream.getTracks().forEach(t=>t.stop())}
+
+
+function jumpscare(){
+  over=true;
+  const snap=new Image();snap.src=capture();
+  $('box').style.display='none';
+  const c=$('scare');c.style.display='block';
+  const W=c.width=innerWidth,H=c.height=innerHeight,x=c.getContext('2d');
+  const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const words=['BEHIND YOU','I SAW YOU LIE','LOOK AT ME','YOU CANNOT LEAVE','SEE ME'];
+  const t0=performance.now();let boom=false;
+  (function draw(){
+    const t=(performance.now()-t0)/1000;
+    if(t>4.6){c.style.display='none';$('dead').style.display='flex';document.body.style.background='#000';stopCam();return}
+    x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='source-over';x.globalAlpha=1;
+    x.fillStyle='#000';x.fillRect(0,0,W,H);
+    if(t<.7){
+      if(snap.complete&&Math.random()<.25){x.globalAlpha=.1;x.drawImage(snap,0,0,W,H);x.globalAlpha=1}
+      requestAnimationFrame(draw);return;
+    }
+    if(!boom){boom=true;scream();navigator.vibrate&&navigator.vibrate([200,60,200,60,200,60,800])}
+    const u=t-.7,k=Math.min(1,u*8),r=Math.random();
+    if(!(scareImg.complete&&scareImg.naturalWidth)){const r2=Math.min(W,H)*(.25+.15*k);x.fillStyle='#cfc9b8';x.beginPath();x.ellipse(W/2,H/2,r2*.8,r2*1.1,0,0,7);x.fill();x.fillStyle='#000';[-1,1].forEach(s=>{x.beginPath();x.ellipse(W/2+s*r2*.3,H/2-r2*.3,r2*.2,r2*.28,0,0,7);x.fill()});x.beginPath();x.ellipse(W/2,H/2+r2*.55,r2*.45,r2*(.15+.3*k),0,0,7);x.fill()}else{
+      const iw=scareImg.naturalWidth,ih=scareImg.naturalHeight;
+      const z=(1+.6*k+u*.25)*(r<.2?1.4+Math.random():1);
+      const sc=Math.max(W/iw,H/ih)*z,sh=30*k;
+      x.save();x.translate(W/2,H/2);x.rotate((Math.random()-.5)*.08*k);
+      x.drawImage(scareImg,-iw*sc*.53+(Math.random()-.5)*sh,-ih*sc*.55+(Math.random()-.5)*sh,iw*sc,ih*sc);
+      x.restore();
+    }
+    x.globalCompositeOperation='multiply';
+    x.fillStyle=`rgb(255,${40+Math.random()*60|0},${40+Math.random()*40|0})`;x.fillRect(0,0,W,H);
+    x.globalCompositeOperation='source-over';
+    if(!calm&&r>.88&&snap.complete){x.globalAlpha=.7;x.drawImage(snap,0,0,W,H);x.globalAlpha=1}
+    for(let i=0;i<140;i++){x.fillStyle=`rgba(${Math.random()*255|0},${Math.random()*255|0},${Math.random()*255|0},.25)`;x.fillRect(Math.random()*W,Math.random()*H,Math.random()*60,2)}
+    for(let i=0;i<14;i++){const y=Math.random()*H,h=8+Math.random()*80;x.drawImage(c,0,y,W,h,(Math.random()-.5)*160,y,W,h)}
+    if(r<.3){x.fillStyle='#b00';x.font=`bold ${Math.min(W,H)*.12|0}px Georgia`;x.textAlign='center';x.fillText(words[Math.random()*words.length|0],W/2+(Math.random()-.5)*60,H*(.2+Math.random()*.6))}
+    const g=x.createRadialGradient(W/2,H/2,Math.min(W,H)*.1,W/2,H/2,Math.max(W,H)*.7);
+    g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.95)');x.fillStyle=g;x.fillRect(0,0,W,H);
+    if(!calm){
+      if(r<.08){x.globalCompositeOperation='difference';x.fillStyle='#fff';x.fillRect(0,0,W,H)}
+      else if(r<.16){x.fillStyle='#000';x.fillRect(0,0,W,H)}
+      else if(r<.2){x.fillStyle='rgba(255,0,0,.55)';x.fillRect(0,0,W,H)}
+    }
+    requestAnimationFrame(draw);
+  })();
+}
+$('again').onclick=()=>location.reload();
+
+$('go').onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});}
+  catch(e){$('err').textContent='Camera blocked. Allow camera access in your browser to play.';return}
+  const v=$('cam');v.srcObject=stream;await v.play();
+  audio();$('intro').style.display='none';$('box').style.display='flex';look();
+  setTimeout(ask,1200);
+};
+</script></body></html>
